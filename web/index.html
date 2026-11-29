@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NUROMOVA · 导引采样</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><div class="brand"><span class="logo">N</span><div>NUROMOVA<small>动作导引 · 多模态采样工作台</small></div></div><nav><button class="active" id="captureTab">采样工作台</button><button id="historyTab">采样记录</button></nav><span class="version">LOCAL / V1.0</span></header>
+<div id="notice" role="status">连接设备并开启摄像头，即可开始采样。</div>
+<main id="capture">
+<aside class="panel config"><div class="heading"><h2>采样配置</h2><span class="eyebrow">01 / SETUP</span></div>
+<fieldset id="settings"><label>受试者编号<input id="participant" placeholder="例如 P001" maxlength="80" autocomplete="off"></label>
+<div class="two"><label>执行模式<select id="mode"><option value="auto">自动流程</option><option value="manual">手动标记</option></select></label><label>动作顺序<select id="order"><option value="fixed">固定顺序</option><option value="random">随机顺序</option></select></label></div>
+<div class="heading"><h3>动作列表</h3><button id="addAction" class="text">＋ 添加</button></div><div id="actions"></div>
+<div class="two"><button id="exportConfig">导出配置</button><button id="importConfig">导入配置</button><input type="file" id="configFile" accept="application/json" hidden></div>
+<p class="muted" id="estimate"></p></fieldset>
+</aside>
+<section class="workspace">
+<section class="panel device"><div><span id="connection" class="dot"></span><strong id="deviceName">设备未连接</strong><small id="deviceInfo">EEG · IMU</small></div><fieldset id="deviceSettings"><select id="source"><option value="ble">真实设备 BLE</option><option value="demo">演示 · 合成数据</option></select><input id="serial" placeholder="设备 SN（可选）" aria-label="设备序列号"><button id="connect">连接设备</button></fieldset></section>
+<section class="panel guide" id="guide"><div class="heading"><span class="eyebrow">02 / GUIDED CAPTURE</span><button id="fullscreen" class="text">全屏提示 ↗</button></div><div id="phaseBadge" class="badge">准备就绪</div><h1 id="cue">让每个动作<br>都有迹可循。</h1><p id="instruction">配置动作，按提示完成采样。视频与信号将同步记录。</p><div id="countdown">—</div><div class="progress"><div id="progressFill"></div></div><p id="progressText" class="muted">等待开始</p><div class="controls"><button id="start" class="primary">开始采样</button><button id="pause" disabled>暂停导引</button><button id="redo" disabled>本次作废 / 重做</button><button id="stop" class="danger" disabled>结束并保存</button></div><div id="manualControls" hidden><select id="manualAction" aria-label="手动动作"></select><button id="manualStart">开始动作 [空格]</button><button id="manualEnd" disabled>结束动作 [空格]</button></div><p class="muted">暂停导引期间，视频与信号持续记录。</p></section>
+<section class="panel signal"><div class="heading"><h2>实时信号</h2><span class="muted" id="rates">等待数据</span></div><canvas id="wave" width="1000" height="260" aria-label="EEG 和 IMU 八通道波形"></canvas><div class="legend">EEG 1 / 2 · µV &nbsp;&nbsp; ACC X / Y / Z · mg &nbsp;&nbsp; GYRO X / Y / Z · mdps</div></section>
+</section>
+<aside class="right"><section class="panel"><div class="heading"><h2>摄像头</h2><span class="eyebrow">03 / VIDEO</span></div><video id="preview" autoplay playsinline muted></video><p id="cameraStatus" class="muted">尚未开启 · 仅录制视频，不采集麦克风</p><button id="camera" class="wide">开启摄像头</button><div class="metrics"><div><small>会话时长</small><strong id="elapsed">00:00</strong></div><div><small>时钟往返</small><strong id="syncRtt">—</strong></div></div><p class="muted">软件时间对齐。提示标签记录指令时刻，实际动作起止可在后续复核。</p></section><section class="panel"><h2>事件记录</h2><ol id="eventLog"></ol></section></aside>
+</main>
+<main id="history" hidden><section class="panel wide"><div class="heading"><h2>采样记录</h2><button id="refreshHistory">刷新列表</button></div><p class="muted">原始信号、视频与时间标签保存在本机 recordings 文件夹。</p><div id="sessions"></div></section></main>
+<footer>NUROMOVA LAB <span>本地采集 · 数据保存在当前电脑</span></footer>
+<script type="module" src="/app.js"></script></body></html>
