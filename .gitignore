@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.log
+.venv/
+.tools/
+node_modules/
+recordings/
+test-results/
+.pytest_cache/
+.env

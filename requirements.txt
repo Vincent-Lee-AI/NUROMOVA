@@ -1,0 +1,4 @@
+bleak>=0.22
+PyQt6>=6.5
+pyqtgraph>=0.13
+numpy>=1.24
