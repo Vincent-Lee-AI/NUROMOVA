@@ -197,7 +197,8 @@ export async function history(){
   const sessions=await api('/api/sessions');$('sessions').replaceChildren();
   if(!sessions.length)$('sessions').textContent='还没有采样记录。';
   for(const s of sessions){const box=document.createElement('div');box.className='session';const title=document.createElement('strong');title.textContent=`${s.config.participant} · ${s.source==='demo'?'演示':'真实设备'}`;const sub=document.createElement('span');sub.className='muted';sub.textContent=`${s.id} · ${{complete:'已完成',recording:'录制中',interrupted:'已中断'}[s.status]||s.status}`;box.append(title,sub,document.createElement('br'));
-    for(const f of ['session.json','eeg.csv','imu.csv','events.csv','frames.csv','anchors.csv',...(s.video_file?[s.video_file]:[])]){const a=document.createElement('a');a.href=`/api/sessions/${s.id}/files/${f}`;a.download=f;a.textContent=f;box.append(a);}box.dataset.session=s.id;$('sessions').append(box);
+    for(const f of ['session.json','eeg.csv','imu.csv','events.csv','frames.csv','anchors.csv',...(s.video_file?[s.video_file]:[])]){const a=document.createElement('a');a.href=`/api/sessions/${s.id}/files/${f}`;a.download=f;a.textContent=f;box.append(a);}
+    if(s.status!=='recording'){const a=document.createElement('a');a.href=`/review.html?session=${s.id}`;a.target='_blank';a.rel='noopener';a.textContent='回放 / 标签复核 ↗';a.className='reviewLink';box.append(a);}box.dataset.session=s.id;$('sessions').append(box);
   }
 }
 $('addAction').onclick=()=>{actions.push({label:'action_'+Date.now(),name:'新动作',instruction:'请完成动作',prepare:3,duration:4,rest:5,repeats:3});renderActions();persist();};
@@ -213,4 +214,3 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&running){e
 window.addEventListener('beforeunload',e=>{if(session){e.preventDefault();e.returnValue='';}});
 try{const cfg=JSON.parse(localStorage.getItem('nuromova-config-v1'));if(cfg){validate(cfg);actions=cfg.actions;$('mode').value=cfg.mode;$('order').value=cfg.order;}}catch{}
 renderActions();setInterval(tick,50);setInterval(poll,350);poll();
-

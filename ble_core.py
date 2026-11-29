@@ -341,6 +341,3 @@ class NuromovaBleClient:
         if self._loop is None:
             return
         asyncio.run_coroutine_threadsafe(self._disconnect_async(), self._loop)
-
-
-

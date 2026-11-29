@@ -13,13 +13,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Request, Query
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from recorder import Recording, atomic_json
+from recorder import Recording, atomic_json, DataRootLease
 from protocol import Sample
+from review_data import load_review, save_review, signal_window, estimate_duration
 
 BASE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('NUROMOVA_RECORDINGS', str(BASE / 'recordings'))).resolve()
@@ -83,6 +84,25 @@ class Connect(Model):
     source: Literal['ble', 'demo']
     address: str = Field(default='', max_length=100)
     serial: str = Field(default='', max_length=100)
+
+
+class Annotation(Model):
+    id: str = Field(min_length=1, max_length=100)
+    trial: str = Field(default='', max_length=100)
+    action: str = Field(min_length=1, max_length=80)
+    start_ms: float = Field(ge=0)
+    end_ms: float = Field(gt=0)
+    valid: bool = True
+    note: str = Field(default='', max_length=1000)
+    origin: Literal['cue', 'manual'] = 'manual'
+
+
+class Review(Model):
+    revision: int = Field(ge=0)
+    reviewer: str = Field(min_length=1, max_length=80)
+    intervals: list[Annotation] = Field(max_length=10000)
+    video_offset_ms: float = Field(ge=-3600000, le=3600000)
+    alignment_note: str = Field(default='', max_length=1000)
 
 
 class Hub:
@@ -198,12 +218,14 @@ hub = Hub()
 @asynccontextmanager
 async def lifespan(app):
     ROOT.mkdir(parents=True, exist_ok=True)
+    lease = DataRootLease(ROOT)
+    lease.__enter__()
     # Preserve unfinished sessions after a process crash.
     for p in ROOT.glob('*/session.json'):
         try:
             m = json.loads(p.read_text(encoding='utf-8'))
             if m.get('status') == 'recording':
-                m.update(status='interrupted', recovery_note='服务在正常结束之前退出；原始 CSV 和视频分块已保留')
+                m.update(status='interrupted', duration_ms=estimate_duration(p.parent), recovery_note='服务在正常结束之前退出；原始 CSV 和视频分块已保留')
                 atomic_json(p, m)
         except (OSError, ValueError):
             pass
@@ -215,14 +237,19 @@ async def lifespan(app):
                 r.finish(0, 'interrupted', {'reason': 'browser_heartbeat_timeout'})
                 hub.recording = None
     watcher = asyncio.create_task(watchdog())
-    yield
-    watcher.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await watcher
-    if hub.recording:
-        hub.recording.finish(0, 'interrupted', {'reason': 'server_shutdown'})
-        hub.recording = None
-    await hub.stop()
+    try:
+        yield
+    finally:
+        try:
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
+            if hub.recording:
+                hub.recording.finish(0, 'interrupted', {'reason': 'server_shutdown'})
+                hub.recording = None
+            await hub.stop()
+        finally:
+            lease.__exit__()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -371,6 +398,64 @@ async def file(sid: str, filename: str):
     if not p.is_file():
         raise HTTPException(404)
     return FileResponse(p)
+
+
+def reviewable(sid):
+    path = session_path(sid)
+    meta = json.loads((path/'session.json').read_text(encoding='utf-8'))
+    if meta['status']=='recording':
+        raise HTTPException(409, '录制结束后才能回放和修订标签')
+    if 'duration_ms' not in meta:
+        meta['duration_ms'] = estimate_duration(path)
+    return path, meta
+
+
+@app.get('/api/sessions/{sid}/review')
+async def review(sid: str):
+    path, _ = reviewable(sid)
+    return await asyncio.to_thread(load_review, path)
+
+
+@app.put('/api/sessions/{sid}/review')
+async def update_review(sid: str, payload: Review):
+    path, meta = reviewable(sid)
+    labels = {a['label'] for a in meta['config']['actions']}
+    ids = set()
+    limit = meta.get('duration_ms', float('inf'))
+    for a in payload.intervals:
+        if a.id in ids or a.action not in labels or a.end_ms<=a.start_ms or a.end_ms>limit:
+            raise HTTPException(422, '标签须属于会话动作；区间 ID 不可重复，起止须在会话范围内且开始早于结束')
+        ids.add(a.id)
+    if not payload.reviewer.strip():
+        raise HTTPException(422, '请填写复核人员')
+    # Single event loop serializes the revision check + atomic write, without await.
+    try:
+        return save_review(path, payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.get('/api/sessions/{sid}/signals')
+async def signals(sid: str, start_ms: float = Query(ge=0), end_ms: float = Query(gt=0),
+                  maximum: int = Query(default=1200, ge=100, le=4000)):
+    path, _ = reviewable(sid)
+    if not math.isfinite(start_ms) or not math.isfinite(end_ms) or end_ms<=start_ms or end_ms-start_ms>60000:
+        raise HTTPException(422, '波形窗口须在 0–60 秒范围内')
+    return await asyncio.to_thread(signal_window,path,start_ms,end_ms,maximum)
+
+
+@app.get('/api/sessions/{sid}/annotations.csv')
+async def export_annotations(sid: str):
+    import csv
+    import io
+    path, _ = reviewable(sid)
+    r = (await asyncio.to_thread(load_review,path))['review']
+    out = io.StringIO(newline='')
+    writer = csv.writer(out)
+    writer.writerow(['id','trial','action','start_ms','end_ms','valid','note','origin','revision','reviewer','video_offset_ms'])
+    for a in r['intervals']:
+        writer.writerow([a[k] for k in ['id','trial','action','start_ms','end_ms','valid','note','origin']]+[r['revision'],r['reviewer'],r['video_offset_ms']])
+    return Response(out.getvalue(),media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="annotations.csv"'})
 
 
 app.mount('/', StaticFiles(directory=BASE/'web', html=True), name='web')

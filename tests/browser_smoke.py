@@ -69,6 +69,40 @@ def run():
                 page.locator('#captureTab').click();out=BASE/'test-results';out.mkdir(exist_ok=True);page.screenshot(path=str(out/'v1-workspace.png'),full_page=True)
                 assert not errors,errors
                 print('PASS: auto/manual recording, camera video, frame timestamps, pause/redo, persisted CSV and session history')
+                review=browser.new_page(viewport={'width':1500,'height':1100})
+                review.on('pageerror',lambda e:errors.append(str(e)))
+                review.goto(f'{URL}/review.html?session={auto["id"]}')
+                review.wait_for_selector('.interval')
+                assert review.locator('.interval').count()==2
+                review.wait_for_function('document.querySelector("#reviewWave").getContext("2d").getImageData(120,0,400,300).data.some(x=>x>0)')
+                review.locator('#reviewer').fill('TEST_REVIEWER')
+                old_start=float(review.locator('#editStart').input_value())
+                review.locator('#editStart').fill(str(round(old_start+.02,3)))
+                review.locator('#editNote').fill('视频复核后调整起点')
+                review.locator('#videoOffset').fill('0.123')
+                review.locator('#alignmentNote').fill('测试校正')
+                review.locator('#saveReview').click()
+                review.wait_for_function('document.querySelector("#revision").textContent === "v1"')
+                review.reload();review.wait_for_selector('.interval')
+                assert review.locator('#reviewer').input_value()=='TEST_REVIEWER'
+                assert abs(float(review.locator('#editStart').input_value())-old_start-.02)<.002
+                assert review.locator('#videoOffset').input_value()=='0.123'
+                review.locator('#seek').fill('0.600')
+                review.locator('#play').click();review.wait_for_timeout(300)
+                assert review.locator('#replayVideo').evaluate('(v)=>v.currentTime')>.4
+                review.locator('#play').click()
+                review.locator('#addInterval').click()
+                assert review.locator('.interval').count()==3
+                review.locator('#deleteInterval').click()
+                assert review.locator('.interval').count()==2
+                review.locator('#undoChanges').click()
+                result=review.request.get(f'{URL}/api/sessions/{auto["id"]}/review').json()
+                assert result['review']['revision']==1
+                export=review.request.get(f'{URL}/api/sessions/{auto["id"]}/annotations.csv').text()
+                assert 'TEST_REVIEWER' in export
+                review.screenshot(path=str(out/'v2-review.png'),full_page=True)
+                assert not errors,errors
+                print('PASS: video + waveform replay, interval editing, alignment correction, revision save/reload and CSV export')
                 browser.close()
         except Exception:
             if 'page' in locals():

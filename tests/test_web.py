@@ -104,3 +104,68 @@ def test_browser_disappearance_marks_interrupted(client):
     meta=client.get(f'/api/sessions/{sid}/files/session.json').json()
     assert meta['status']=='interrupted'
     assert client.post(f'/api/sessions/{sid}/events',json=[]).status_code==409
+
+
+def test_review_roundtrip_conflict_and_raw_preservation(client):
+    sid=begin(client)
+    assert client.get(f'/api/sessions/{sid}/review').status_code==409
+    start=server.hub.recording.start_ms
+    events=[dict(id='start',browser_ms=start+10,offset_ms=0,type='phase_start',trial='1',action='nod',phase='action'),
+            dict(id='end',browser_ms=start+80,offset_ms=0,type='phase_end',trial='1',action='nod',phase='action')]
+    client.post(f'/api/sessions/{sid}/events',json=events)
+    time.sleep(.12)
+    client.put(f'/api/sessions/{sid}/video/0',content=b'video')
+    client.post(f'/api/sessions/{sid}/finish',json={'chunks':1,'video':{'start_session_ms':5}})
+    original=client.get(f'/api/sessions/{sid}/files/events.csv').content
+    view=client.get(f'/api/sessions/{sid}/review').json()
+    assert len(view['original'])==1 and view['original'][0]['valid']
+    r=view['review'];r.pop('saved_utc');r['reviewer']='operator';r['intervals'][0]['start_ms']=15
+    r['video_offset_ms']=8
+    saved=client.put(f'/api/sessions/{sid}/review',json=r)
+    assert saved.status_code==200,saved.text
+    assert saved.json()['revision']==1
+    assert client.put(f'/api/sessions/{sid}/review',json=r).status_code==409
+    r['revision']=1;r['intervals'][0]['end_ms']=14
+    assert client.put(f'/api/sessions/{sid}/review',json=r).status_code==422
+    assert client.get(f'/api/sessions/{sid}/files/events.csv').content==original
+    rows=list(csv.DictReader(client.get(f'/api/sessions/{sid}/annotations.csv').text.splitlines()))
+    assert float(rows[0]['start_ms'])==15 and rows[0]['reviewer']=='operator'
+    signals=client.get(f'/api/sessions/{sid}/signals?start_ms=0&end_ms=500&maximum=100')
+    assert signals.status_code==200,signals.text
+    assert len(signals.json()['eeg'])>0
+    assert client.get(f'/api/sessions/{sid}/signals?start_ms=0&end_ms=61000').status_code==422
+    assert (server.ROOT/sid/'reviews'/'000001.json').is_file()
+
+
+def test_cue_extraction_invalid_trial_and_peak_preservation():
+    from review_data import original_annotations,envelope
+    events=[dict(id='a',type='phase_start',phase='action',trial='1',action='nod',session_ms=10,detail={}),
+            dict(id='b',type='trial_invalid',phase='action',trial='1',action='nod',session_ms=20,detail={}),
+            dict(id='c',type='phase_end',phase='action',trial='1',action='nod',session_ms=30,detail={})]
+    assert not original_annotations(events)[0]['valid']
+    rows=[(i,1000 if i==123 else 0,-1000 if i==456 else 0,1) for i in range(1000)]
+    result=envelope(rows,100,2)
+    assert len(result)<=100
+    assert any(r[1]==1000 for r in result) and any(r[2]==-1000 for r in result)
+    assert [r[0] for r in result]==sorted(r[0] for r in result)
+
+
+def test_data_directory_exclusion_and_release(tmp_path):
+    from recorder import DataRootLease
+    with DataRootLease(tmp_path):
+        with pytest.raises(RuntimeError):
+            with DataRootLease(tmp_path):
+                pass
+    with DataRootLease(tmp_path):
+        pass
+
+
+def test_review_missing_duration_after_crash(tmp_path):
+    from review_data import load_review
+    r=Recording(tmp_path,config(),'demo')
+    r.samples([Sample(0,'eeg',(1.,2.),1)],r.start_ms+500,1,r.start_ms+500)
+    r.finish(0,'interrupted',{})
+    meta=json.loads((r.path/'session.json').read_text(encoding='utf-8'))
+    del meta['duration_ms']
+    (r.path/'session.json').write_text(json.dumps(meta),encoding='utf-8')
+    assert load_review(r.path)['session']['duration_ms']==500

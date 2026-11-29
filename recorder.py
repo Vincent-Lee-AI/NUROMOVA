@@ -9,8 +9,39 @@ import json
 import math
 import time
 import uuid
+import os
 from pathlib import Path
 from datetime import datetime, timezone
+
+
+class DataRootLease:
+    """Prevent concurrent servers from recovering or writing the same dataset."""
+    def __init__(self, root):
+        self.root = root
+        self.file = None
+
+    def __enter__(self):
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.file = (self.root/'.server.lock').open('a+b')
+        try:
+            self.file.seek(0, 2)
+            if not self.file.tell():
+                self.file.write(b'0')
+                self.file.flush()
+            self.file.seek(0)
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            self.file.close()
+            raise RuntimeError('该数据目录已有服务运行，请先关闭原服务或使用另一个数据目录') from exc
+        return self
+
+    def __exit__(self, *_):
+        self.file.close()
 
 
 def atomic_json(path, data):
